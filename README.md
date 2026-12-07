@@ -19,6 +19,8 @@ Deine eigene KI-App für Android. NEXORA läuft **komplett offline auf dem Handy
 - **Tabelle**: übersichtliche Tabellen
 - **Animation**: kleine animierte Filme
 - **Lernen**: Erklärungen mit Quiz
+- **Fertige Spiele**: Schach (gegen Computer oder zu zweit), Snake, Tic-Tac-Toe, Vier gewinnt, 2048, Memory
+- **Meine Spiele**: Gebautes speichern, jederzeit wieder spielen und als Symbol auf den Startbildschirm legen
 
 ## Voraussetzungen
 

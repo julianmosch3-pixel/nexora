@@ -1,6 +1,8 @@
 package com.nexora.ai
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
 import android.app.Dialog
 import android.app.DownloadManager
 import android.content.ClipData
@@ -126,6 +128,7 @@ class MainActivity : Activity() {
     private var busy = false
     private var polling = false
     private var mode = Mode.CHAT
+    private var lastUserText = ""
     private val history = mutableListOf<Pair<String, String>>()
     private val modeViews = mutableListOf<TextView>()
 
@@ -160,6 +163,7 @@ class MainActivity : Activity() {
         download.setOnClickListener { startDownload() }
         send.setOnClickListener { sendMessage() }
         newChat.setOnClickListener { resetChat() }
+        findViewById<View>(R.id.myGames).setOnClickListener { showMyGames() }
         buildModes()
 
         checkModel()
@@ -367,7 +371,8 @@ class MainActivity : Activity() {
                     "Ich laufe komplett auf deinem Handy. Wähle unten, was ich machen soll:\n" +
                     "- **Chat**: Fragen aller Art\n" +
                     "- **Bild**: ich zeichne dir ein Bild\n" +
-                    "- **Spiel** und **App**: ich baue sie und du kannst sie sofort starten\n" +
+                    "- **Spiel** und **App**: ich baue sie, du startest sie sofort und kannst sie speichern\n" +
+                    "- Fertige Spiele: **Schach**, Snake, Tic-Tac-Toe, Vier gewinnt, 2048, Memory\n" +
                     "- **Tabelle**: übersichtliche Tabellen\n" +
                     "- **Animation**: kleine Filme, die ablaufen\n" +
                     "- **Lernen**: Erklärungen mit Quiz"
@@ -389,6 +394,21 @@ class MainActivity : Activity() {
 
         val usedMode = mode
         val shown = if (usedMode == Mode.CHAT) text else usedMode.label + ": " + text
+        lastUserText = text
+
+        val wantsGame = usedMode == Mode.SPIEL ||
+            Regex("spiel|mach|bau|erstell|programmier|zocken|game").containsMatchIn(text.lowercase())
+        val builtIn = if (wantsGame && usedMode != Mode.BILD && usedMode != Mode.TABELLE) GameStore.findBuiltIn(text) else null
+        if (builtIn != null) {
+            addUserBubble(shown)
+            input.setText("")
+            hideKeyboard()
+            busy = false
+            send.isEnabled = true
+            showBuiltIn(builtIn)
+            return
+        }
+
         addUserBubble(shown)
         history.add("user" to usedMode.prefix + text)
 
@@ -720,7 +740,8 @@ class MainActivity : Activity() {
                     LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, px(300))
                 )
                 wrap.addView(frame)
-                wrap.addView(buttonRow(smallButton("Groß ansehen", true) { openViewer(page, "Bild") }, copy))
+                wrap.addView(buttonRow(smallButton("Groß ansehen", true) { openViewer(page, "Bild") }, saveButton(page, "Bild")))
+                wrap.addView(buttonRow(copy))
             }
             isHtml(lang, code) -> {
                 val card = TextView(this)
@@ -737,7 +758,9 @@ class MainActivity : Activity() {
                     codeBox.visibility = if (showing) View.GONE else View.VISIBLE
                     toggle.text = if (showing) "Code zeigen" else "Code verstecken"
                 }
-                wrap.addView(buttonRow(smallButton("▶ Starten", true) { openViewer(code, "NEXORA") }, toggle, copy))
+                val kind = when (mode) { Mode.APP -> "App"; Mode.ANIMATION -> "Animation"; else -> "Spiel" }
+                wrap.addView(buttonRow(smallButton("▶ Starten", true) { openViewer(code, kind) }, saveButton(code, kind)))
+                wrap.addView(buttonRow(toggle, copy))
                 val lp = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
@@ -760,39 +783,170 @@ class MainActivity : Activity() {
             "</head><body>" + svg + "</body></html>"
 
     private fun openViewer(html: String, title: String) {
-        val dialog = Dialog(this, android.R.style.Theme_Material_Light_NoActionBar)
-        val root = LinearLayout(this)
-        root.orientation = LinearLayout.VERTICAL
-        root.setBackgroundColor(CREAM)
-
-        val bar = LinearLayout(this)
-        bar.orientation = LinearLayout.HORIZONTAL
-        bar.gravity = Gravity.CENTER_VERTICAL
-        bar.setPadding(px(18), px(10), px(12), px(10))
-        val name = TextView(this)
-        name.text = title
-        name.textSize = 18f
-        name.setTextColor(INK)
-        name.typeface = Typeface.SERIF
-        bar.addView(name, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        val close = smallButton("Schließen", true) { dialog.dismiss() }
-        bar.addView(close)
-        root.addView(bar)
-
-        val web = WebView(this)
-        web.settings.javaScriptEnabled = true
-        web.settings.domStorageEnabled = true
-        web.settings.allowFileAccess = false
-        web.settings.allowContentAccess = false
-        web.setBackgroundColor(Color.WHITE)
-        web.webChromeClient = WebChromeClient()
-        web.loadDataWithBaseURL("https://nexora.app/", html, "text/html", "utf-8", null)
-        root.addView(web, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-
-        dialog.setContentView(root)
-        dialog.setOnDismissListener {
-            try { web.destroy() } catch (_: Throwable) {}
+        try {
+            val f = File(cacheDir, "vorschau.html")
+            f.writeText(html)
+            startActivity(
+                Intent(this, GameActivity::class.java)
+                    .putExtra(GameActivity.EXTRA_PATH, f.absolutePath)
+                    .putExtra(GameActivity.EXTRA_TITLE, title)
+            )
+        } catch (t: Throwable) {
+            Toast.makeText(this, "Konnte nicht geöffnet werden", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    private fun openSaved(id: String) {
+        startActivity(Intent(this, GameActivity::class.java).putExtra(GameActivity.EXTRA_ID, id))
+    }
+
+    private fun pin(id: String, name: String) {
+        if (GameStore.pinToHome(this, id, name)) {
+            Toast.makeText(this, "Bestätige, um „$name“ auf den Startbildschirm zu legen", Toast.LENGTH_LONG).show()
+        } else {
+            Toast.makeText(this, "Dein Startbildschirm erlaubt das leider nicht", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun defaultName(kind: String): String {
+        val t = lastUserText.trim().replace(Regex("\\s+"), " ")
+        return if (t.isEmpty()) kind else t.replaceFirstChar { it.uppercase() }.take(28)
+    }
+
+    /** Fragt nach einem Namen und speichert. */
+    private fun askSave(html: String, kind: String, after: (String, String) -> Unit) {
+        val field = EditText(this)
+        field.setText(defaultName(kind))
+        field.setSelectAllOnFocus(true)
+        field.setTextColor(INK)
+        val pad = LinearLayout(this)
+        pad.setPadding(px(22), px(8), px(22), 0)
+        pad.addView(field, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+            .setTitle("$kind speichern")
+            .setMessage("Wie soll es heißen?")
+            .setView(pad)
+            .setPositiveButton("Speichern") { _, _ ->
+                val name = field.text.toString().trim().ifEmpty { kind }
+                val id = GameStore.save(this, name, kind, html)
+                after(id, name)
+            }
+            .setNegativeButton("Abbrechen", null)
+            .show()
+    }
+
+    private fun saveButton(html: String, kind: String): TextView {
+        val b = smallButton("Speichern", false) {}
+        b.setOnClickListener {
+            askSave(html, kind) { id, name ->
+                b.text = "Gespeichert ✓"
+                b.isEnabled = false
+                val parent = b.parent as? LinearLayout
+                parent?.addView(
+                    smallButton("Auf Startbildschirm", false) { pin(id, name) },
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = px(8) }
+                )
+                Toast.makeText(this, "Unter „Meine Spiele“ gespeichert", Toast.LENGTH_SHORT).show()
+            }
+        }
+        return b
+    }
+
+    private fun showBuiltIn(g: BuiltIn) {
+        val holder = addAiContainer()
+        holder.addView(plainText(markdown(
+            "**Hier ist dein Spiel: ${g.name}**\n" +
+                (if (g.id == "builtin_schach") "Richtiges Schachbrett mit allen Regeln. Spiel gegen den Computer oder zu zweit an einem Handy.\n" else "") +
+                "Dein Spielstand wird automatisch gespeichert."
+        )))
+        val card = TextView(this)
+        card.text = g.symbol + "   " + g.name
+        card.textSize = 18f
+        card.typeface = Typeface.SERIF
+        card.setTextColor(INK)
+        card.setPadding(px(16), px(14), px(16), px(14))
+        card.background = box(PANEL, LINE, 14)
+        val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        lp.topMargin = px(8)
+        holder.addView(card, lp)
+        holder.addView(buttonRow(
+            smallButton("▶ Spielen", true) { openSaved(g.id) },
+            smallButton("Auf Startbildschirm", false) { pin(g.id, g.name) }
+        ))
+        scrollDown()
+    }
+
+    private fun showMyGames() {
+        val list = LinearLayout(this)
+        list.orientation = LinearLayout.VERTICAL
+        list.setPadding(px(18), px(6), px(18), px(12))
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+            .setTitle("Meine Spiele")
+            .setView(ScrollView(this).apply { addView(list) })
+            .setNegativeButton("Schließen", null)
+            .create()
+
+        fun header(t: String) {
+            val h = TextView(this)
+            h.text = t
+            h.textSize = 13f
+            h.setTextColor(MUTE)
+            h.setPadding(0, px(14), 0, px(4))
+            list.addView(h)
+        }
+        fun item(id: String, name: String, sub: String, deletable: Boolean) {
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.VERTICAL
+            row.background = box(PANEL, LINE, 12)
+            row.setPadding(px(14), px(10), px(14), px(10))
+            val tv = TextView(this)
+            tv.text = name
+            tv.textSize = 16f
+            tv.setTextColor(INK)
+            row.addView(tv)
+            if (sub.isNotEmpty()) {
+                val s2 = TextView(this)
+                s2.text = sub
+                s2.textSize = 12f
+                s2.setTextColor(MUTE)
+                row.addView(s2)
+            }
+            val buttons = ArrayList<View>()
+            buttons.add(smallButton("▶ Spielen", true) { dialog.dismiss(); openSaved(id) })
+            buttons.add(smallButton("Startbildschirm", false) { pin(id, name) })
+            if (deletable) buttons.add(smallButton("Löschen", false) {
+                AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+                    .setMessage("„$name“ wirklich löschen?")
+                    .setPositiveButton("Löschen") { _, _ ->
+                        GameStore.delete(this, id)
+                        dialog.dismiss()
+                        showMyGames()
+                    }
+                    .setNegativeButton("Abbrechen", null)
+                    .show()
+            })
+            row.addView(buttonRow(*buttons.toTypedArray()))
+            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            lp.topMargin = px(8)
+            list.addView(row, lp)
+        }
+
+        val saved = GameStore.list(this)
+        header("Von dir gespeichert")
+        if (saved.isEmpty()) {
+            val e = TextView(this)
+            e.text = "Noch nichts gespeichert. Lass NEXORA ein Spiel oder eine App bauen und tippe auf „Speichern“."
+            e.textSize = 14f
+            e.setTextColor(MUTE)
+            list.addView(e)
+        } else {
+            for (g in saved.reversed()) item(g.id, g.name, g.kind, true)
+        }
+        header("Fertige Spiele")
+        for (g in GameStore.BUILT_INS) item(g.id, g.name, "", false)
         dialog.show()
     }
 

@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Snake</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:#F6F1E7;color:#2A2723;font:16px sans-serif;display:flex;flex-direction:column;align-items:center;min-height:100vh;padding:14px;touch-action:none}
+h1{font:normal 24px Georgia,serif;margin:4px 0}
+#info{display:flex;gap:18px;margin:6px 0 10px}
+canvas{background:#FFFDF8;border:3px solid #2A2723;border-radius:8px;width:min(92vw,62vh,480px);height:min(92vw,62vh,480px)}
+.pad{display:grid;grid-template-columns:repeat(3,64px);gap:8px;margin-top:14px}
+button{font:16px sans-serif;border-radius:12px;border:1px solid #E4DCCD;background:#FFFDF8;color:#2A2723;min-height:56px}
+#go{margin-top:12px;background:#2A2723;color:#FFFDF8;padding:0 26px}
+#msg{min-height:22px;margin-top:8px}
+</style></head><body>
+<h1>Snake</h1>
+<div id="info"><span>Punkte: <b id="sc">0</b></span><span>Rekord: <b id="hi">0</b></span></div>
+<canvas id="c" width="400" height="400"></canvas>
+<div id="msg">Wische oder nutze die Pfeile.</div>
+<div class="pad">
+  <span></span><button data-d="0,-1">▲</button><span></span>
+  <button data-d="-1,0">◀</button><button data-d="0,1">▼</button><button data-d="1,0">▶</button>
+</div>
+<button id="go">Start</button>
+<script>
+(function(){
+var N=20,cv=document.getElementById('c'),x=cv.getContext('2d'),C=400/N;
+var snake,dir,next,food,score,timer=null,KEY='nexora_snake_hi';
+var hi=0; try{hi=+localStorage.getItem(KEY)||0;}catch(e){}
+document.getElementById('hi').textContent=hi;
+function place(){ do{food=[Math.floor(Math.random()*N),Math.floor(Math.random()*N)];}while(snake.some(function(s){return s[0]===food[0]&&s[1]===food[1];})); }
+function reset(){ snake=[[10,10],[9,10],[8,10]]; dir=[1,0]; next=[1,0]; score=0; place(); draw(); document.getElementById('sc').textContent=0; }
+function draw(){
+  x.fillStyle='#FFFDF8'; x.fillRect(0,0,400,400);
+  x.fillStyle='#C8553D'; x.beginPath(); x.arc(food[0]*C+C/2,food[1]*C+C/2,C/2.4,0,7); x.fill();
+  snake.forEach(function(s,i){ x.fillStyle=i?'#4A453E':'#2A2723'; x.fillRect(s[0]*C+1,s[1]*C+1,C-2,C-2); });
+}
+function step(){
+  if(next[0]!==-dir[0]||next[1]!==-dir[1]) dir=next;
+  var h=[snake[0][0]+dir[0],snake[0][1]+dir[1]];
+  if(h[0]<0||h[1]<0||h[0]>=N||h[1]>=N||snake.some(function(s){return s[0]===h[0]&&s[1]===h[1];})){ return over(); }
+  snake.unshift(h);
+  if(h[0]===food[0]&&h[1]===food[1]){ score++; document.getElementById('sc').textContent=score; place(); }
+  else snake.pop();
+  draw();
+}
+function over(){
+  clearInterval(timer); timer=null;
+  if(score>hi){ hi=score; try{localStorage.setItem(KEY,hi);}catch(e){} document.getElementById('hi').textContent=hi; document.getElementById('msg').textContent='Neuer Rekord: '+score+'!'; }
+  else document.getElementById('msg').textContent='Vorbei! '+score+' Punkte.';
+  document.getElementById('go').textContent='Nochmal';
+}
+function go(){ reset(); document.getElementById('msg').textContent='Los!'; if(timer)clearInterval(timer); timer=setInterval(step,130); }
+function setDir(d){ next=d; }
+document.getElementById('go').onclick=go;
+document.querySelectorAll('[data-d]').forEach(function(b){ b.addEventListener('click',function(){ setDir(b.dataset.d.split(',').map(Number)); }); });
+var sx,sy;
+document.addEventListener('touchstart',function(e){sx=e.touches[0].clientX;sy=e.touches[0].clientY;},{passive:true});
+document.addEventListener('touchend',function(e){ var dx=e.changedTouches[0].clientX-sx, dy=e.changedTouches[0].clientY-sy;
+  if(Math.max(Math.abs(dx),Math.abs(dy))<25) return;
+  setDir(Math.abs(dx)>Math.abs(dy)?[dx>0?1:-1,0]:[0,dy>0?1:-1]); });
+document.addEventListener('keydown',function(e){ var m={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key]; if(m)setDir(m); });
+reset();
+})();
+</script>
+</body></html>
