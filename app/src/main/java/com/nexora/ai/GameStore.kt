@@ -22,14 +22,8 @@ class Saved(val id: String, val name: String, val kind: String, val symbol: Stri
 
 object GameStore {
 
-    val BUILT_INS = listOf(
-        BuiltIn("builtin_schach", "Schach", "schach.html", "♞", Regex("schach|chess")),
-        BuiltIn("builtin_snake", "Snake", "snake.html", "S", Regex("snake|schlange")),
-        BuiltIn("builtin_ttt", "Tic-Tac-Toe", "tictactoe.html", "#", Regex("tic.?tac.?toe|tiktaktoe|xxo|drei gewinnt")),
-        BuiltIn("builtin_4g", "Vier gewinnt", "viergewinnt.html", "4", Regex("vier gewinnt|4 gewinnt|connect.?four")),
-        BuiltIn("builtin_2048", "2048", "2048.html", "2048", Regex("2048")),
-        BuiltIn("builtin_memory", "Memory", "memory.html", "M", Regex("memory|memo-spiel|memospiel"))
-    )
+    /** Keine fest eingebauten Spiele mehr: Spiele baut man selbst. */
+    val BUILT_INS: List<BuiltIn> = emptyList()
 
     fun findBuiltIn(text: String): BuiltIn? {
         val t = text.lowercase()

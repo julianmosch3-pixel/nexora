@@ -2,12 +2,11 @@ package com.nexora.ai
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.Intent
-import android.app.Dialog
 import android.app.DownloadManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -20,13 +19,12 @@ import android.text.Html
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
-import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.widget.Button
 import android.widget.EditText
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
@@ -57,7 +55,7 @@ class MainActivity : Activity() {
                 "Antworte auf Deutsch, außer der Nutzer schreibt in einer anderen Sprache. " +
                 "Antworte klar, gut strukturiert und nicht zu lang. Nutze Markdown: **fett**, Listen mit -, " +
                 "Tabellen im Format | A | B |, Code immer in Codeblöcken mit ```sprache. " +
-                "Du hilfst beim Lernen (erkläre Schritt für Schritt), schreibst Code, Apps und Spiele als HTML, " +
+                "Du hilfst beim Lernen, schreibst Code, Apps und Spiele als HTML, " +
                 "zeichnest Bilder als SVG-Code und erstellst Tabellen. " +
                 "Wenn du etwas nicht sicher weißt, sag das ehrlich. Lehne gefährliche oder illegale Anfragen höflich ab."
 
@@ -65,50 +63,57 @@ class MainActivity : Activity() {
         private val MUTE = Color.parseColor("#7A7266")
         private val LINE = Color.parseColor("#E4DCCD")
         private val PANEL = Color.parseColor("#FFFDF8")
-        private val CREAM = Color.parseColor("#F6F1E7")
         private val SOFT = Color.parseColor("#EFE7D8")
     }
 
-    private enum class Mode(val label: String, val hint: String, val prefix: String, val temp: Float) {
-        CHAT("Chat", "Frag NEXORA etwas …", "", 0.7f),
-        BILD(
-            "Bild", "Was soll ich zeichnen?",
-            "Zeichne ein farbiges Bild als SVG-Code mit viewBox=\"0 0 400 400\". Nutze Formen, Farbverläufe und " +
-                "Details, damit das Motiv gut erkennbar ist. Gib NUR einen einzigen ```svg Codeblock aus, ohne Erklärung. Motiv: ",
-            0.5f
-        ),
+    private enum class Mode(
+        val label: String, val symbol: String, val sub: String,
+        val hint: String, val prefix: String, val temp: Float, val makesCode: Boolean
+    ) {
+        CHAT("Chat", "✦", "Fragen aller Art", "Frag NEXORA etwas …", "", 0.7f, false),
         SPIEL(
-            "Spiel", "Welches Spiel soll ich bauen?",
-            "Programmiere ein kleines, vollständig funktionierendes Spiel als EINE HTML-Datei mit CSS und JavaScript. " +
-                "Es muss auf dem Handy per Touch spielbar sein, den ganzen Bildschirm nutzen und einen Punktestand haben. " +
-                "Gib den kompletten Code in einem ```html Codeblock aus und danach ein bis zwei Sätze Spielanleitung. Spiel: ",
-            0.4f
+            "Spiel", "▶", "Eigene Spiele bauen", "Beschreibe dein Spiel …",
+            "Programmiere ein vollständig funktionierendes, schön gestaltetes Spiel als EINE HTML-Datei mit CSS und JavaScript " +
+                "(keine externen Dateien). Pflicht: Startmenü mit Auswahl der Bot-Schwierigkeit Leicht, Mittel und Schwer, " +
+                "die Tempo, Stärke und Reaktionszeit der Gegner verändert; Touch-Steuerung fürs Handy; Farbverläufe und Partikel; " +
+                "Punktestand und Highscore in localStorage; Game-Over-Bildschirm mit Neustart. " +
+                "Gib den kompletten Code in einem ```html Codeblock aus und danach ein bis zwei Sätze Anleitung. Spiel: ",
+            0.4f, true
+        ),
+        PROMPT(
+            "Game Prompts", "✎", "Riesige Prompts für dein Spiel", "Deine Spielidee, z. B. Zombie-Shooter …",
+            "", 0.5f, false
         ),
         APP(
-            "App", "Welche App soll ich bauen?",
+            "App", "▢", "Kleine Apps und Tools", "Welche App soll ich bauen?",
             "Programmiere eine kleine, vollständig funktionierende App als EINE HTML-Datei mit CSS und JavaScript, " +
-                "schlicht und schön gestaltet, für das Handy optimiert. Gib den kompletten Code in einem ```html " +
-                "Codeblock aus und danach ein bis zwei Sätze, wie man sie benutzt. App: ",
-            0.4f
+                "modern und schön gestaltet, für das Handy optimiert, Daten in localStorage speichern. Gib den kompletten Code " +
+                "in einem ```html Codeblock aus und danach ein bis zwei Sätze, wie man sie benutzt. App: ",
+            0.4f, true
         ),
-        TABELLE(
-            "Tabelle", "Worüber soll die Tabelle sein?",
-            "Erstelle eine übersichtliche Tabelle im Markdown-Format (| Spalte | Spalte |, mit Trennzeile |---|---|). " +
-                "Schreib höchstens einen kurzen Satz davor. Thema: ",
-            0.5f
+        BILD(
+            "Bild", "◐", "Bilder zeichnen", "Was soll ich zeichnen?",
+            "Zeichne ein farbiges, detailreiches Bild als SVG-Code mit viewBox=\"0 0 400 400\". Nutze Formen, Farbverläufe und " +
+                "Schatten, damit das Motiv gut erkennbar ist. Gib NUR einen einzigen ```svg Codeblock aus, ohne Erklärung. Motiv: ",
+            0.5f, true
         ),
         ANIMATION(
-            "Animation", "Was soll in der Animation passieren?",
-            "Erstelle eine kurze Animation wie ein kleines Video als EINE HTML-Datei mit CSS-Animationen oder Canvas. " +
-                "Sie startet automatisch, läuft in Endlosschleife und füllt den Bildschirm. Gib NUR einen ```html " +
-                "Codeblock aus. Inhalt: ",
-            0.5f
+            "Animation", "≈", "Kleine Filme", "Was soll passieren?",
+            "Erstelle eine kurze, schöne Animation wie ein kleines Video als EINE HTML-Datei mit CSS-Animationen oder Canvas. " +
+                "Sie startet automatisch, läuft in Endlosschleife und füllt den Bildschirm. Gib NUR einen ```html Codeblock aus. Inhalt: ",
+            0.5f, true
+        ),
+        TABELLE(
+            "Tabelle", "▦", "Übersichtliche Tabellen", "Worüber soll die Tabelle sein?",
+            "Erstelle eine übersichtliche Tabelle im Markdown-Format (| Spalte | Spalte |, mit Trennzeile |---|---|). " +
+                "Schreib höchstens einen kurzen Satz davor. Thema: ",
+            0.5f, false
         ),
         LERNEN(
-            "Lernen", "Was möchtest du lernen?",
+            "Lernen", "✓", "Erklärungen mit Quiz", "Was möchtest du lernen?",
             "Erkläre mir das folgende Thema einfach und Schritt für Schritt mit einem Beispiel. " +
                 "Stelle mir danach 3 kurze Quizfragen (Lösungen ganz unten). Thema: ",
-            0.6f
+            0.6f, false
         )
     }
 
@@ -190,23 +195,38 @@ class MainActivity : Activity() {
         return g
     }
 
+    private fun wrapLp(top: Int = 0, end: Int = 0): LinearLayout.LayoutParams {
+        val lp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+        lp.topMargin = px(top)
+        lp.marginEnd = px(end)
+        return lp
+    }
+
+    private fun fullLp(top: Int = 0, bottom: Int = 0): LinearLayout.LayoutParams {
+        val lp = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+        lp.topMargin = px(top)
+        lp.bottomMargin = px(bottom)
+        return lp
+    }
+
     // ---------- Modus-Auswahl ----------
 
     private fun buildModes() {
         for (m in Mode.values()) {
             val tv = TextView(this)
-            tv.text = m.label
+            tv.text = m.symbol + "  " + m.label
             tv.textSize = 14f
             tv.gravity = Gravity.CENTER
-            tv.setPadding(px(16), px(8), px(16), px(8))
+            tv.setPadding(px(15), px(8), px(15), px(8))
             tv.minHeight = px(38)
             tv.setOnClickListener { selectMode(m) }
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            lp.marginEnd = px(8)
-            modes.addView(tv, lp)
+            modes.addView(tv, wrapLp(0, 8))
             modeViews.add(tv)
         }
         selectMode(Mode.CHAT)
@@ -363,59 +383,121 @@ class MainActivity : Activity() {
         chatScroll.visibility = View.VISIBLE
         inputArea.visibility = View.VISIBLE
         newChat.visibility = View.VISIBLE
-        if (chat.childCount == 0) {
-            val box = addAiContainer()
-            renderAnswer(
-                box,
-                "**Hallo, ich bin NEXORA.**\n" +
-                    "Ich laufe komplett auf deinem Handy. Wähle unten, was ich machen soll:\n" +
-                    "- **Chat**: Fragen aller Art\n" +
-                    "- **Bild**: ich zeichne dir ein Bild\n" +
-                    "- **Spiel** und **App**: ich baue sie, du startest sie sofort und kannst sie speichern\n" +
-                    "- Fertige Spiele: **Schach**, Snake, Tic-Tac-Toe, Vier gewinnt, 2048, Memory\n" +
-                    "- **Tabelle**: übersichtliche Tabellen\n" +
-                    "- **Animation**: kleine Filme, die ablaufen\n" +
-                    "- **Lernen**: Erklärungen mit Quiz"
-            )
+        if (chat.childCount == 0) chat.addView(welcomeView(), fullLp(0, 8))
+    }
+
+    // ---------- Startseite ----------
+
+    private fun welcomeView(): View {
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setPadding(px(4), px(18), px(4), px(4))
+
+        val small = TextView(this)
+        small.text = "Offline auf deinem Handy  ·  privat  ·  kostenlos"
+        small.textSize = 12.5f
+        small.setTextColor(MUTE)
+        root.addView(small)
+
+        val title = TextView(this)
+        title.text = "Was bauen wir heute?"
+        title.textSize = 31f
+        title.typeface = Typeface.SERIF
+        title.setTextColor(INK)
+        title.setLineSpacing(0f, 1.05f)
+        root.addView(title, fullLp(6, 18))
+
+        val list = Mode.values().toList()
+        var i = 0
+        while (i < list.size) {
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            for (k in 0..1) {
+                val idx = i + k
+                if (idx < list.size) {
+                    val card = modeCard(list[idx])
+                    val lp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+                    if (k == 0) lp.marginEnd = px(5) else lp.marginStart = px(5)
+                    row.addView(card, lp)
+                } else {
+                    row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+                }
+            }
+            root.addView(row, fullLp(0, 10))
+            i += 2
         }
+        return root
+    }
+
+    private fun modeCard(m: Mode): View {
+        val card = LinearLayout(this)
+        card.orientation = LinearLayout.VERTICAL
+        card.background = box(PANEL, LINE, 20)
+        card.setPadding(px(14), px(14), px(14), px(14))
+        card.isClickable = true
+
+        val strong = m == Mode.PROMPT || m == Mode.SPIEL
+        val sym = TextView(this)
+        sym.text = m.symbol
+        sym.textSize = 17f
+        sym.gravity = Gravity.CENTER
+        sym.setTextColor(if (strong) PANEL else INK)
+        sym.background = box(if (strong) INK else SOFT, 0, 18)
+        card.addView(sym, LinearLayout.LayoutParams(px(36), px(36)))
+
+        val t = TextView(this)
+        t.text = m.label
+        t.textSize = 16f
+        t.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+        t.setTextColor(INK)
+        card.addView(t, wrapLp(12))
+
+        val s = TextView(this)
+        s.text = m.sub
+        s.textSize = 13f
+        s.setTextColor(MUTE)
+        card.addView(s, wrapLp(2))
+
+        card.setOnClickListener {
+            selectMode(m)
+            input.requestFocus()
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+        }
+        return card
     }
 
     // ---------- Chat ----------
 
     private fun sendMessage() {
         val text = input.text.toString().trim()
-        val engine = llm
-        if (text.isEmpty() || busy || engine == null) return
-
-        busy = true
-        send.isEnabled = false
+        if (text.isEmpty() || busy) return
         input.setText("")
         hideKeyboard()
-
+        lastUserText = text
         val usedMode = mode
         val shown = if (usedMode == Mode.CHAT) text else usedMode.label + ": " + text
-        lastUserText = text
+        addUserBubble(shown)
 
-        val wantsGame = usedMode == Mode.SPIEL ||
-            Regex("spiel|mach|bau|erstell|programmier|zocken|game").containsMatchIn(text.lowercase())
-        val builtIn = if (wantsGame && usedMode != Mode.BILD && usedMode != Mode.TABELLE) GameStore.findBuiltIn(text) else null
-        if (builtIn != null) {
-            addUserBubble(shown)
-            input.setText("")
-            hideKeyboard()
-            busy = false
-            send.isEnabled = true
-            showBuiltIn(builtIn)
+        if (usedMode == Mode.PROMPT) {
+            showGamePrompt(text)
             return
         }
+        runModel(usedMode.prefix + text, usedMode)
+    }
 
-        addUserBubble(shown)
-        history.add("user" to usedMode.prefix + text)
+    private fun runModel(userContent: String, usedMode: Mode) {
+        val engine = llm ?: return
+        busy = true
+        send.isEnabled = false
+        history.add("user" to userContent)
 
-        val box = addAiContainer()
-        val live = plainText("…")
-        box.addView(live)
-        val prompt = buildPrompt()
+        val holder = addAiContainer()
+        val live = plainText("NEXORA denkt nach …")
+        live.setTextColor(MUTE)
+        holder.addView(live)
+        // Beim Bauen von Code den ganzen Platz für die Antwort nutzen.
+        val prompt = buildPrompt(onlyLast = usedMode.makesCode)
 
         worker.execute {
             val sb = StringBuilder()
@@ -431,7 +513,10 @@ class MainActivity : Activity() {
                     sb.append(partial)
                     val now = clean(sb.toString())
                     ui.post {
-                        live.text = if (now.isEmpty()) "…" else now
+                        if (now.isNotEmpty()) {
+                            live.setTextColor(INK)
+                            live.text = now
+                        }
                         scrollDown()
                     }
                 }
@@ -441,7 +526,7 @@ class MainActivity : Activity() {
                     if (final.isEmpty()) {
                         live.text = "(Keine Antwort, versuch es bitte anders formuliert.)"
                     } else {
-                        renderAnswer(box, final)
+                        renderAnswer(holder, final, usedMode)
                     }
                     history.add("assistant" to final)
                     finishTurn()
@@ -449,8 +534,9 @@ class MainActivity : Activity() {
             } catch (t: Throwable) {
                 ui.post {
                     if (history.isNotEmpty() && history.last().first == "user") history.removeAt(history.size - 1)
+                    live.setTextColor(INK)
                     live.text = "Da ist etwas schiefgelaufen: ${t.message ?: t.javaClass.simpleName}\n" +
-                        "Tipp: Tippe oben auf „Neuer Chat“ und versuch es nochmal."
+                        "Tipp: Tippe oben auf „Neu“ und versuch es nochmal."
                     finishTurn()
                 }
             } finally {
@@ -465,14 +551,18 @@ class MainActivity : Activity() {
         scrollDown()
     }
 
-    private fun buildPrompt(): String {
+    private fun buildPrompt(onlyLast: Boolean): String {
         val turns = ArrayList<Pair<String, String>>()
-        var chars = 0
-        for (i in history.indices.reversed()) {
-            val t = history[i]
-            chars += t.second.length
-            if (chars > MAX_HISTORY_CHARS && turns.isNotEmpty()) break
-            turns.add(0, t)
+        if (onlyLast && history.isNotEmpty()) {
+            turns.add(history.last())
+        } else {
+            var chars = 0
+            for (i in history.indices.reversed()) {
+                val t = history[i]
+                chars += t.second.length
+                if (chars > MAX_HISTORY_CHARS && turns.isNotEmpty()) break
+                turns.add(0, t)
+            }
         }
         val sb = StringBuilder()
         sb.append("<|im_start|>system\n").append(SYSTEM_PROMPT).append("<|im_end|>\n")
@@ -498,6 +588,83 @@ class MainActivity : Activity() {
         showChat()
     }
 
+    // ---------- Game Prompts ----------
+
+    private fun showGamePrompt(idea: String) {
+        val genre = PromptForge.detect(idea)
+        val full = PromptForge.build(idea)
+        val words = full.split(Regex("\\s+")).size
+
+        val holder = addAiContainer()
+        holder.addView(plainText(markdown(
+            "**Dein Game Prompt · " + genre + "**\n" +
+                "Ein ausführlicher Bauplan mit Gameplay, Bot-Schwierigkeit, Menüs, Grafik, Sound und Speichern."
+        )), fullLp(0, 0))
+
+        val card = LinearLayout(this)
+        card.orientation = LinearLayout.VERTICAL
+        card.background = box(PANEL, LINE, 18)
+        card.setPadding(px(16), px(14), px(16), px(14))
+
+        val meta = TextView(this)
+        meta.text = "ca. $words Wörter"
+        meta.textSize = 12f
+        meta.setTextColor(MUTE)
+        card.addView(meta)
+
+        val body = TextView(this)
+        body.text = full
+        body.textSize = 14f
+        body.setTextColor(INK)
+        body.setLineSpacing(3 * dp, 1f)
+        body.setTextIsSelectable(true)
+        body.maxLines = 12
+        body.ellipsize = TextUtils.TruncateAt.END
+        card.addView(body, fullLp(8, 0))
+
+        val more = TextView(this)
+        more.text = "Ganzen Prompt zeigen"
+        more.textSize = 14f
+        more.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+        more.setTextColor(INK)
+        more.setPadding(0, px(10), 0, px(2))
+        more.setOnClickListener {
+            val open = body.maxLines == Int.MAX_VALUE
+            body.maxLines = if (open) 12 else Int.MAX_VALUE
+            more.text = if (open) "Ganzen Prompt zeigen" else "Weniger zeigen"
+        }
+        card.addView(more)
+        holder.addView(card, fullLp(10, 0))
+
+        holder.addView(buttonRow(
+            smallButton("Prompt kopieren", true) { copy(full) },
+            smallButton("Mit NEXORA bauen", false) { buildFromPrompt(idea) }
+        ))
+
+        val tip = TextView(this)
+        tip.text = "Tipp: Große Spiele wie Shooter, Tycoons oder Simulatoren gelingen mit großen KIs am besten. " +
+            "Den fertigen Code holst du über „Meine Spiele“ → „Code einfügen“ in NEXORA, dort kannst du ihn spielen, " +
+            "speichern und auf den Startbildschirm legen."
+        tip.textSize = 13f
+        tip.setTextColor(MUTE)
+        tip.setLineSpacing(2 * dp, 1f)
+        holder.addView(tip, fullLp(10, 0))
+        scrollDown()
+    }
+
+    private fun buildFromPrompt(idea: String) {
+        if (busy || llm == null) return
+        selectMode(Mode.SPIEL)
+        addUserBubble("Spiel: " + idea)
+        lastUserText = idea
+        // Kompakte Fassung, damit die kleine Handy-KI genug Platz für den Code hat.
+        val genre = PromptForge.detect(idea)
+        runModel(
+            Mode.SPIEL.prefix + idea + " (Genre: " + genre + "). Mach es so cool und umfangreich wie möglich.",
+            Mode.SPIEL
+        )
+    }
+
     // ---------- Darstellung ----------
 
     private fun addUserBubble(text: String) {
@@ -507,33 +674,40 @@ class MainActivity : Activity() {
         tv.setTextIsSelectable(true)
         tv.setLineSpacing(3 * dp, 1f)
         tv.setTextColor(PANEL)
-        tv.setPadding(px(14), px(10), px(14), px(10))
+        tv.setPadding(px(16), px(11), px(16), px(11))
         tv.maxWidth = (resources.displayMetrics.widthPixels * 0.8).toInt()
-        tv.background = box(INK, 0, 18)
-        val lp = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        )
-        lp.topMargin = px(8)
-        lp.bottomMargin = px(4)
+        tv.background = box(INK, 0, 20)
+        val lp = wrapLp(14)
         lp.gravity = Gravity.END
         chat.addView(tv, lp)
         scrollDown()
     }
 
     private fun addAiContainer(): LinearLayout {
-        val box = LinearLayout(this)
-        box.orientation = LinearLayout.VERTICAL
-        box.setPadding(px(2), px(6), px(2), px(10))
-        chat.addView(
-            box,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
+        val holder = LinearLayout(this)
+        holder.orientation = LinearLayout.VERTICAL
+        holder.setPadding(0, px(14), 0, px(4))
+
+        val head = LinearLayout(this)
+        head.orientation = LinearLayout.HORIZONTAL
+        head.gravity = Gravity.CENTER_VERTICAL
+        val logo = ImageView(this)
+        logo.setImageResource(R.drawable.nexora_logo_round)
+        head.addView(logo, LinearLayout.LayoutParams(px(20), px(20)))
+        val name = TextView(this)
+        name.text = "NEXORA"
+        name.textSize = 12f
+        name.letterSpacing = 0.12f
+        name.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+        name.setTextColor(MUTE)
+        val nlp = wrapLp()
+        nlp.marginStart = px(8)
+        head.addView(name, nlp)
+        holder.addView(head, fullLp(0, 6))
+
+        chat.addView(holder, fullLp())
         scrollDown()
-        return box
+        return holder
     }
 
     private fun plainText(text: CharSequence): TextView {
@@ -546,21 +720,16 @@ class MainActivity : Activity() {
         return tv
     }
 
-    private fun renderAnswer(box: LinearLayout, answer: String) {
-        box.removeAllViews()
+    private fun renderAnswer(holder: LinearLayout, answer: String, usedMode: Mode) {
+        // Kopfzeile (Logo + Name) behalten, Rest neu aufbauen.
+        while (holder.childCount > 1) holder.removeViewAt(1)
         for (seg in parse(answer)) {
             val v: View = when (seg) {
                 is Seg.Text -> plainText(markdown(seg.text))
                 is Seg.Table -> tableView(seg.rows)
-                is Seg.Code -> codeView(seg.lang, seg.code)
+                is Seg.Code -> codeView(seg.lang, seg.code, usedMode)
             }
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            lp.topMargin = px(6)
-            lp.bottomMargin = px(6)
-            box.addView(v, lp)
+            holder.addView(v, fullLp(4, 4))
         }
         scrollDown()
     }
@@ -684,10 +853,10 @@ class MainActivity : Activity() {
         b.text = label
         b.textSize = 14f
         b.gravity = Gravity.CENTER
-        b.minHeight = px(40)
+        b.minHeight = px(42)
         b.setPadding(px(16), px(8), px(16), px(8))
         b.setTextColor(if (dark) PANEL else INK)
-        b.background = if (dark) box(INK, 0, 12) else box(PANEL, LINE, 12)
+        b.background = if (dark) box(INK, 0, 21) else box(PANEL, LINE, 21)
         b.setOnClickListener { onClick() }
         return b
     }
@@ -695,19 +864,11 @@ class MainActivity : Activity() {
     private fun buttonRow(vararg buttons: View): LinearLayout {
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
-        for (b in buttons) {
-            val lp = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            lp.marginEnd = px(8)
-            lp.topMargin = px(8)
-            row.addView(b, lp)
-        }
+        for (b in buttons) row.addView(b, wrapLp(8, 8))
         return row
     }
 
-    private fun codeView(lang: String, code: String): View {
+    private fun codeView(lang: String, code: String, usedMode: Mode): View {
         val wrap = LinearLayout(this)
         wrap.orientation = LinearLayout.VERTICAL
 
@@ -733,23 +894,30 @@ class MainActivity : Activity() {
                 web.isVerticalScrollBarEnabled = false
                 web.loadDataWithBaseURL(null, page, "text/html", "utf-8", null)
                 val frame = LinearLayout(this)
-                frame.background = box(Color.WHITE, LINE, 14)
+                frame.background = box(Color.WHITE, LINE, 18)
                 frame.setPadding(px(6), px(6), px(6), px(6))
-                frame.addView(
-                    web,
-                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, px(300))
-                )
+                frame.addView(web, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, px(300)))
                 wrap.addView(frame)
                 wrap.addView(buttonRow(smallButton("Groß ansehen", true) { openViewer(page, "Bild") }, saveButton(page, "Bild")))
                 wrap.addView(buttonRow(copy))
             }
             isHtml(lang, code) -> {
-                val card = TextView(this)
-                card.text = "Fertig gebaut. Tippe auf Starten, um es auszuprobieren."
-                card.textSize = 15f
-                card.setTextColor(INK)
-                card.setPadding(px(14), px(12), px(14), px(12))
-                card.background = box(PANEL, LINE, 14)
+                val kind = when (usedMode) { Mode.APP -> "App"; Mode.ANIMATION -> "Animation"; else -> "Spiel" }
+                val card = LinearLayout(this)
+                card.orientation = LinearLayout.VERTICAL
+                card.background = box(PANEL, LINE, 18)
+                card.setPadding(px(16), px(14), px(16), px(14))
+                val t1 = TextView(this)
+                t1.text = "$kind ist fertig"
+                t1.textSize = 17f
+                t1.typeface = Typeface.SERIF
+                t1.setTextColor(INK)
+                card.addView(t1)
+                val t2 = TextView(this)
+                t2.text = "Tippe auf Starten zum Ausprobieren. Gefällt es dir, speichere es und leg es auf den Startbildschirm."
+                t2.textSize = 13f
+                t2.setTextColor(MUTE)
+                card.addView(t2, wrapLp(4))
                 wrap.addView(card)
                 codeBox.visibility = View.GONE
                 val toggle = smallButton("Code zeigen", false) {}
@@ -758,15 +926,9 @@ class MainActivity : Activity() {
                     codeBox.visibility = if (showing) View.GONE else View.VISIBLE
                     toggle.text = if (showing) "Code zeigen" else "Code verstecken"
                 }
-                val kind = when (mode) { Mode.APP -> "App"; Mode.ANIMATION -> "Animation"; else -> "Spiel" }
                 wrap.addView(buttonRow(smallButton("▶ Starten", true) { openViewer(code, kind) }, saveButton(code, kind)))
                 wrap.addView(buttonRow(toggle, copy))
-                val lp = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-                lp.topMargin = px(8)
-                wrap.addView(codeBox, lp)
+                wrap.addView(codeBox, fullLp(8, 0))
             }
             else -> {
                 wrap.addView(codeBox)
@@ -781,6 +943,8 @@ class MainActivity : Activity() {
             "<style>html,body{margin:0;height:100%;background:#fff;display:flex;align-items:center;" +
             "justify-content:center}svg{width:100%;height:100%;max-width:100%;max-height:100%}</style>" +
             "</head><body>" + svg + "</body></html>"
+
+    // ---------- Spielen, Speichern, Startbildschirm ----------
 
     private fun openViewer(html: String, title: String) {
         try {
@@ -813,6 +977,8 @@ class MainActivity : Activity() {
         return if (t.isEmpty()) kind else t.replaceFirstChar { it.uppercase() }.take(28)
     }
 
+    private fun dialogBuilder() = AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+
     /** Fragt nach einem Namen und speichert. */
     private fun askSave(html: String, kind: String, after: (String, String) -> Unit) {
         val field = EditText(this)
@@ -821,8 +987,8 @@ class MainActivity : Activity() {
         field.setTextColor(INK)
         val pad = LinearLayout(this)
         pad.setPadding(px(22), px(8), px(22), 0)
-        pad.addView(field, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+        pad.addView(field, fullLp())
+        dialogBuilder()
             .setTitle("$kind speichern")
             .setMessage("Wie soll es heißen?")
             .setView(pad)
@@ -842,111 +1008,135 @@ class MainActivity : Activity() {
                 b.text = "Gespeichert ✓"
                 b.isEnabled = false
                 val parent = b.parent as? LinearLayout
-                parent?.addView(
-                    smallButton("Auf Startbildschirm", false) { pin(id, name) },
-                    LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = px(8) }
-                )
+                parent?.addView(smallButton("Auf Startbildschirm", false) { pin(id, name) }, wrapLp(8, 8))
                 Toast.makeText(this, "Unter „Meine Spiele“ gespeichert", Toast.LENGTH_SHORT).show()
             }
         }
         return b
     }
 
-    private fun showBuiltIn(g: BuiltIn) {
-        val holder = addAiContainer()
-        holder.addView(plainText(markdown(
-            "**Hier ist dein Spiel: ${g.name}**\n" +
-                (if (g.id == "builtin_schach") "Richtiges Schachbrett mit allen Regeln. Spiel gegen den Computer oder zu zweit an einem Handy.\n" else "") +
-                "Dein Spielstand wird automatisch gespeichert."
-        )))
-        val card = TextView(this)
-        card.text = g.symbol + "   " + g.name
-        card.textSize = 18f
-        card.typeface = Typeface.SERIF
-        card.setTextColor(INK)
-        card.setPadding(px(16), px(14), px(16), px(14))
-        card.background = box(PANEL, LINE, 14)
-        val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        lp.topMargin = px(8)
-        holder.addView(card, lp)
-        holder.addView(buttonRow(
-            smallButton("▶ Spielen", true) { openSaved(g.id) },
-            smallButton("Auf Startbildschirm", false) { pin(g.id, g.name) }
-        ))
-        scrollDown()
+    private fun extractCode(raw: String): String {
+        val t = raw.trim()
+        val start = t.indexOf("```")
+        if (start >= 0) {
+            val nl = t.indexOf('\n', start)
+            val end = t.indexOf("```", if (nl >= 0) nl else start + 3)
+            if (nl >= 0 && end > nl) return t.substring(nl + 1, end).trim()
+        }
+        return t
+    }
+
+    private fun showPasteCode() {
+        val field = EditText(this)
+        field.hint = "Hier den HTML-Code deines Spiels einfügen …"
+        field.typeface = Typeface.MONOSPACE
+        field.textSize = 12f
+        field.setTextColor(INK)
+        field.gravity = Gravity.TOP
+        field.minLines = 8
+        field.maxLines = 12
+        field.background = box(SOFT, LINE, 12)
+        field.setPadding(px(12), px(10), px(12), px(10))
+
+        val wrap = LinearLayout(this)
+        wrap.orientation = LinearLayout.VERTICAL
+        wrap.setPadding(px(22), px(6), px(22), 0)
+        val paste = smallButton("Aus Zwischenablage einfügen", false) {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val clip = cm.primaryClip
+            if (clip != null && clip.itemCount > 0) {
+                field.setText(clip.getItemAt(0).coerceToText(this).toString())
+            } else {
+                Toast.makeText(this, "Zwischenablage ist leer", Toast.LENGTH_SHORT).show()
+            }
+        }
+        wrap.addView(paste, wrapLp(0))
+        wrap.addView(field, fullLp(10, 0))
+
+        dialogBuilder()
+            .setTitle("Code einfügen")
+            .setMessage("Füge den fertigen Code ein, z. B. von einer großen KI mit deinem Game Prompt.")
+            .setView(wrap)
+            .setPositiveButton("Speichern") { _, _ ->
+                val code = extractCode(field.text.toString())
+                if (code.isNotBlank()) {
+                    lastUserText = ""
+                    askSave(code, "Spiel") { id, name ->
+                        Toast.makeText(this, "„$name“ gespeichert", Toast.LENGTH_SHORT).show()
+                        openSaved(id)
+                    }
+                }
+            }
+            .setNeutralButton("Nur starten") { _, _ ->
+                val code = extractCode(field.text.toString())
+                if (code.isNotBlank()) openViewer(code, "Eigenes Spiel")
+            }
+            .setNegativeButton("Abbrechen", null)
+            .show()
     }
 
     private fun showMyGames() {
         val list = LinearLayout(this)
         list.orientation = LinearLayout.VERTICAL
         list.setPadding(px(18), px(6), px(18), px(12))
-        val dialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
+        val scroll = ScrollView(this)
+        scroll.addView(list)
+        val dialog = dialogBuilder()
             .setTitle("Meine Spiele")
-            .setView(ScrollView(this).apply { addView(list) })
+            .setView(scroll)
             .setNegativeButton("Schließen", null)
             .create()
 
-        fun header(t: String) {
-            val h = TextView(this)
-            h.text = t
-            h.textSize = 13f
-            h.setTextColor(MUTE)
-            h.setPadding(0, px(14), 0, px(4))
-            list.addView(h)
-        }
-        fun item(id: String, name: String, sub: String, deletable: Boolean) {
-            val row = LinearLayout(this)
-            row.orientation = LinearLayout.VERTICAL
-            row.background = box(PANEL, LINE, 12)
-            row.setPadding(px(14), px(10), px(14), px(10))
-            val tv = TextView(this)
-            tv.text = name
-            tv.textSize = 16f
-            tv.setTextColor(INK)
-            row.addView(tv)
-            if (sub.isNotEmpty()) {
-                val s2 = TextView(this)
-                s2.text = sub
-                s2.textSize = 12f
-                s2.setTextColor(MUTE)
-                row.addView(s2)
-            }
-            val buttons = ArrayList<View>()
-            buttons.add(smallButton("▶ Spielen", true) { dialog.dismiss(); openSaved(id) })
-            buttons.add(smallButton("Startbildschirm", false) { pin(id, name) })
-            if (deletable) buttons.add(smallButton("Löschen", false) {
-                AlertDialog.Builder(this, android.R.style.Theme_Material_Light_Dialog_Alert)
-                    .setMessage("„$name“ wirklich löschen?")
-                    .setPositiveButton("Löschen") { _, _ ->
-                        GameStore.delete(this, id)
-                        dialog.dismiss()
-                        showMyGames()
-                    }
-                    .setNegativeButton("Abbrechen", null)
-                    .show()
-            })
-            row.addView(buttonRow(*buttons.toTypedArray()))
-            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            lp.topMargin = px(8)
-            list.addView(row, lp)
-        }
+        list.addView(smallButton("+  Code einfügen", true) {
+            dialog.dismiss()
+            showPasteCode()
+        }, wrapLp(4))
 
         val saved = GameStore.list(this)
-        header("Von dir gespeichert")
         if (saved.isEmpty()) {
             val e = TextView(this)
-            e.text = "Noch nichts gespeichert. Lass NEXORA ein Spiel oder eine App bauen und tippe auf „Speichern“."
+            e.text = "Noch nichts gespeichert.\n\nLass NEXORA ein Spiel, eine App oder ein Bild bauen und tippe auf „Speichern“, " +
+                "oder füge oben fertigen Code ein."
             e.textSize = 14f
             e.setTextColor(MUTE)
-            list.addView(e)
-        } else {
-            for (g in saved.reversed()) item(g.id, g.name, g.kind, true)
+            e.setLineSpacing(2 * dp, 1f)
+            list.addView(e, fullLp(16, 0))
         }
-        header("Fertige Spiele")
-        for (g in GameStore.BUILT_INS) item(g.id, g.name, "", false)
+        for (g in saved.reversed()) {
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.VERTICAL
+            row.background = box(PANEL, LINE, 16)
+            row.setPadding(px(14), px(12), px(14), px(12))
+            val tv = TextView(this)
+            tv.text = g.name
+            tv.textSize = 16f
+            tv.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            tv.setTextColor(INK)
+            row.addView(tv)
+            val s2 = TextView(this)
+            s2.text = g.kind
+            s2.textSize = 12f
+            s2.setTextColor(MUTE)
+            row.addView(s2)
+            row.addView(buttonRow(
+                smallButton("▶ Spielen", true) { dialog.dismiss(); openSaved(g.id) },
+                smallButton("Startbildschirm", false) { pin(g.id, g.name) }
+            ))
+            row.addView(buttonRow(
+                smallButton("Löschen", false) {
+                    dialogBuilder()
+                        .setMessage("„${g.name}“ wirklich löschen?")
+                        .setPositiveButton("Löschen") { _, _ ->
+                            GameStore.delete(this, g.id)
+                            dialog.dismiss()
+                            showMyGames()
+                        }
+                        .setNegativeButton("Abbrechen", null)
+                        .show()
+                }
+            ))
+            list.addView(row, fullLp(10, 0))
+        }
         dialog.show()
     }
 
