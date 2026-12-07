@@ -1,13 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="nx_bg">#060D1A</color>
-    <color name="nx_panel">#0C1A2E</color>
-    <color name="nx_cyan">#35D6F5</color>
+    <color name="nx_bg">#F6F1E7</color>
+    <color name="nx_panel">#FFFDF8</color>
+    <color name="nx_ink">#2A2723</color>
+    <color name="nx_mute">#7A7266</color>
+    <color name="nx_line">#E4DCCD</color>
 
-    <style name="NexoraTheme" parent="@android:style/Theme.Material.NoActionBar">
+    <style name="NexoraTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/nx_bg</item>
         <item name="android:statusBarColor">@color/nx_bg</item>
-        <item name="android:navigationBarColor">@color/nx_bg</item>
-        <item name="android:colorAccent">@color/nx_cyan</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">@color/nx_ink</item>
+        <item name="android:colorAccent">@color/nx_ink</item>
+        <item name="android:colorPrimary">@color/nx_ink</item>
+        <item name="android:textColorPrimary">@color/nx_ink</item>
     </style>
 </resources>

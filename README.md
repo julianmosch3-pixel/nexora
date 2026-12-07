@@ -11,6 +11,15 @@ Deine eigene KI-App für Android. NEXORA läuft **komplett offline auf dem Handy
 3. NEXORA starten und einmalig das KI-Gehirn laden (ca. 1,6 GB, am besten im WLAN).
 4. Fertig. Ab dann funktioniert NEXORA auch ohne Internet.
 
+## Was NEXORA kann
+
+- **Chat**: Fragen aller Art
+- **Bild**: zeichnet Bilder (als Vektorgrafik)
+- **Spiel** und **App**: baut kleine HTML-Spiele und -Apps, die direkt in NEXORA starten
+- **Tabelle**: übersichtliche Tabellen
+- **Animation**: kleine animierte Filme
+- **Lernen**: Erklärungen mit Quiz
+
 ## Voraussetzungen
 
 - Android 8 oder neuer, 64-Bit-Handy
