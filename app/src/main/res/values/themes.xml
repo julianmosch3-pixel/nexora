@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="nx_bg">#060D1A</color>
+    <color name="nx_panel">#0C1A2E</color>
+    <color name="nx_cyan">#35D6F5</color>
+
+    <style name="NexoraTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/nx_bg</item>
+        <item name="android:statusBarColor">@color/nx_bg</item>
+        <item name="android:navigationBarColor">@color/nx_bg</item>
+        <item name="android:colorAccent">@color/nx_cyan</item>
+    </style>
+</resources>
