@@ -68,6 +68,39 @@ object GameStore {
         } catch (_: Throwable) {}
     }
 
+
+    /** Wandelt als Text geschriebene Zeilenumbrüche (\\n) in echte um, wenn die KI den Code "escaped" ausgegeben hat. */
+    fun unescapeIfNeeded(text: String): String {
+        val escaped = Regex("\\\\n").findAll(text).count()
+        val real = text.count { it == '\n' }
+        if (escaped < 5 || real * 4 > escaped) return text
+        return text.replace("\\r\\n", "\n")
+            .replace("\\n", "\n")
+            .replace("\\t", "  ")
+            .replace("\\\"", "\"")
+            .replace("\\'", "'")
+            .replace("\\/", "/")
+    }
+
+    /** Repariert typische Fehler im Spiel-Code der kleinen KI. */
+    fun repairCode(raw: String): String {
+        var c = unescapeIfNeeded(raw).trim()
+        // Sprachangabe vom Codeblock am Anfang entfernen ("html", "```html" ...)
+        c = c.replace(Regex("^`{0,3}\\s*(html|svg|xml|javascript|js)\\b", RegexOption.IGNORE_CASE), "").trim()
+        c = c.trim('`').trim().trim('"').trim()
+        // Leere Schleifen-Zeilen am Ende kürzen
+        c = c.replace(Regex("(\\s*\\n){4,}"), "\n\n")
+        return c
+    }
+
+    /** Ob der Code wie eine echte Webseite / ein echtes Spiel aussieht. */
+    fun looksRunnable(code: String): Boolean {
+        val c = code.lowercase()
+        val tags = Regex("<[a-z!/][^>]*>").findAll(c).count()
+        return tags >= 3 && (c.contains("<script") || c.contains("<canvas") || c.contains("<body") ||
+            c.contains("<div") || c.contains("<svg") || c.contains("<html"))
+    }
+
     /** Liefert Name und HTML zu einer ID (eingebaut oder gespeichert). */
     fun load(ctx: Context, id: String): Pair<String, String>? {
         BUILT_INS.firstOrNull { it.id == id }?.let { b ->
@@ -77,7 +110,7 @@ object GameStore {
         val f = File(dir(ctx), "$id.html")
         if (!f.exists()) return null
         val name = list(ctx).firstOrNull { it.id == id }?.name ?: "NEXORA"
-        return name to f.readText()
+        return name to repairCode(f.readText())
     }
 
     fun symbolFor(ctx: Context, id: String): String =

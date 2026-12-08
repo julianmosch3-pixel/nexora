@@ -57,6 +57,7 @@ class MainActivity : Activity() {
                 "Tabellen im Format | A | B |, Code immer in Codeblöcken mit ```sprache. " +
                 "Du hilfst beim Lernen, schreibst Code, Apps und Spiele als HTML, " +
                 "zeichnest Bilder als SVG-Code und erstellst Tabellen. " +
+                "Schreibe Code immer mit echten Zeilenumbrüchen, niemals als Text mit \\n. " +
                 "Wenn du etwas nicht sicher weißt, sag das ehrlich. Lehne gefährliche oder illegale Anfragen höflich ab."
 
         private val INK = Color.parseColor("#2A2723")
@@ -78,7 +79,7 @@ class MainActivity : Activity() {
                 "die Tempo, Stärke und Reaktionszeit der Gegner verändert; Touch-Steuerung fürs Handy; Farbverläufe und Partikel; " +
                 "Punktestand und Highscore in localStorage; Game-Over-Bildschirm mit Neustart. " +
                 "Gib den kompletten Code in einem ```html Codeblock aus und danach ein bis zwei Sätze Anleitung. Spiel: ",
-            0.4f, true
+            0.3f, true
         ),
         PROMPT(
             "Game Prompts", "✎", "Riesige Prompts für dein Spiel", "Deine Spielidee, z. B. Zombie-Shooter …",
@@ -509,8 +510,16 @@ class MainActivity : Activity() {
                     .build()
                 session = LlmInferenceSession.createFromOptions(engine, sessionOptions)
                 session.addQueryChunk(prompt)
+                var stopped = false
+                val s2: Any = session!!
                 val future = session.generateResponseAsync { partial, _ ->
+                    if (stopped) return@generateResponseAsync
                     sb.append(partial)
+                    if (isLooping(sb)) {
+                        stopped = true
+                        // Schleife erkannt: Generierung abbrechen (falls die Bibliothek es kann).
+                        try { s2.javaClass.getMethod("cancelGenerateResponseAsync").invoke(s2) } catch (_: Throwable) {}
+                    }
                     val now = clean(sb.toString())
                     ui.post {
                         if (now.isNotEmpty()) {
@@ -520,8 +529,8 @@ class MainActivity : Activity() {
                         scrollDown()
                     }
                 }
-                future.get()
-                val final = clean(sb.toString())
+                try { future.get() } catch (e: Throwable) { if (!stopped) throw e }
+                val final = clean(trimLoop(sb.toString()))
                 ui.post {
                     if (final.isEmpty()) {
                         live.text = "(Keine Antwort, versuch es bitte anders formuliert.)"
@@ -734,8 +743,25 @@ class MainActivity : Activity() {
         scrollDown()
     }
 
+    /** Erkennt, ob die KI sich in einer Schleife wiederholt. */
+    private fun isLooping(sb: StringBuilder): Boolean {
+        if (sb.length < 400) return false
+        val tail = sb.substring(sb.length - 280)
+        if (tail.toSet().size <= 5) return true
+        val unit = tail.takeLast(40)
+        return tail.windowed(40, 40).count { it == unit } >= 6
+    }
+
+    /** Schneidet sich wiederholenden Müll am Ende ab. */
+    private fun trimLoop(s: String): String {
+        var t = s
+        val m = Regex("((\\\\n|\\s){20,})$").find(t)
+        if (m != null) t = t.substring(0, m.range.first)
+        return t
+    }
+
     private fun parse(raw: String): List<Seg> {
-        var answer = raw
+        var answer = GameStore.unescapeIfNeeded(raw)
         // Falls das Modell SVG/HTML ohne Codeblock schreibt, selbst einpacken.
         if (!answer.contains("```")) {
             val svgStart = answer.indexOf("<svg", ignoreCase = true)
@@ -756,8 +782,18 @@ class MainActivity : Activity() {
         parts.forEachIndexed { i, p ->
             if (i % 2 == 1) {
                 val nl = p.indexOf('\n')
-                val lang = if (nl >= 0) p.substring(0, nl).trim().lowercase() else ""
-                val code = if (nl >= 0) p.substring(nl + 1) else p
+                var lang = if (nl >= 0) p.substring(0, nl).trim().lowercase() else ""
+                var code = if (nl >= 0) p.substring(nl + 1) else p
+                if (lang.length > 12 || lang.contains("<")) {
+                    code = p
+                    lang = ""
+                }
+                val m = Regex("^\\s*(html|svg|xml)\\b", RegexOption.IGNORE_CASE).find(code)
+                if (m != null && lang.isEmpty()) {
+                    lang = m.groupValues[1].lowercase()
+                    code = code.substring(m.range.last + 1)
+                }
+                code = GameStore.repairCode(code)
                 if (code.isNotBlank()) segs.add(Seg.Code(lang, code.trimEnd()))
             } else {
                 parseText(p, segs)
@@ -900,6 +936,16 @@ class MainActivity : Activity() {
                 wrap.addView(frame)
                 wrap.addView(buttonRow(smallButton("Groß ansehen", true) { openViewer(page, "Bild") }, saveButton(page, "Bild")))
                 wrap.addView(buttonRow(copy))
+            }
+            (isHtml(lang, code) || lang == "html") && !GameStore.looksRunnable(code) -> {
+                val warn = TextView(this)
+                warn.text = "Hier ist beim Schreiben etwas schiefgegangen: Die KI hat keinen funktionierenden Code erzeugt. " +
+                    "Versuch es nochmal, vielleicht etwas einfacher beschrieben. Für große Spiele nimm „Game Prompts“."
+                warn.textSize = 14f
+                warn.setTextColor(INK)
+                warn.setPadding(px(16), px(14), px(16), px(14))
+                warn.background = box(SOFT, LINE, 18)
+                wrap.addView(warn)
             }
             isHtml(lang, code) -> {
                 val kind = when (usedMode) { Mode.APP -> "App"; Mode.ANIMATION -> "Animation"; else -> "Spiel" }

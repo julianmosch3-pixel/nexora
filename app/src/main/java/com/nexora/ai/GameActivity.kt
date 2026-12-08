@@ -40,7 +40,14 @@ class GameActivity : Activity() {
             }
         } else {
             val path = intent.getStringExtra(EXTRA_PATH)
-            if (path != null) html = try { File(path).readText() } catch (_: Throwable) { null }
+            if (path != null) html = try { GameStore.repairCode(File(path).readText()) } catch (_: Throwable) { null }
+        }
+        if (html != null && !GameStore.looksRunnable(html)) {
+            html = "<html><body style='font-family:sans-serif;background:#F6F1E7;color:#2A2723;padding:24px;line-height:1.5'>" +
+                "<h2 style='font-family:Georgia,serif;font-weight:normal'>Dieses Spiel ist kaputt</h2>" +
+                "<p>Die KI hat beim Schreiben einen Fehler gemacht, deshalb gibt es hier nichts zu spielen.</p>" +
+                "<p>Lösch es unter <b>Meine Spiele</b> und lass NEXORA es nochmal bauen. " +
+                "Bei großen Spielen klappt es am besten mit einem <b>Game Prompt</b> und einer großen KI.</p></body></html>"
         }
         if (html == null) {
             html = "<html><body style='font-family:sans-serif;background:#F6F1E7;color:#2A2723;padding:24px'>" +
