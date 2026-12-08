@@ -37,8 +37,16 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            pickFirsts += listOf("**/libc++_shared.so", "**/libLiteRt.so", "**/libLiteRtGpuAccelerator.so")
+        }
+    }
 }
 
 dependencies {
     implementation("com.google.mediapipe:tasks-genai:0.10.27")
+    implementation("com.google.ai.edge.litertlm:litertlm-android:latest.release")
 }

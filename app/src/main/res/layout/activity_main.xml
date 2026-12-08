@@ -35,6 +35,20 @@
             android:textStyle="bold" />
 
         <Button
+            android:id="@+id/brainBtn"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:layout_marginEnd="6dp"
+            android:background="@drawable/bg_pill"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:stateListAnimator="@null"
+            android:text="🧠"
+            android:textSize="15sp" />
+
+        <Button
             android:id="@+id/myGames"
             android:layout_width="wrap_content"
             android:layout_height="38dp"
@@ -66,6 +80,19 @@
             android:textSize="13sp"
             android:visibility="gone" />
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/brainBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/nx_line"
+        android:paddingStart="18dp"
+        android:paddingTop="6dp"
+        android:paddingEnd="18dp"
+        android:paddingBottom="6dp"
+        android:textColor="@color/nx_ink"
+        android:textSize="12sp"
+        android:visibility="gone" />
 
     <!-- Einrichtung: KI-Gehirn herunterladen -->
     <ScrollView
@@ -119,6 +146,27 @@
                 android:textAllCaps="false"
                 android:textColor="#FFFDF8"
                 android:textSize="16sp" />
+
+            <Button
+                android:id="@+id/downloadPro"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_pill"
+                android:stateListAnimator="@null"
+                android:text="Lieber das Profi-Gehirn (viel schlauer, 2,3 GB)"
+                android:textAllCaps="false"
+                android:textColor="@color/nx_ink"
+                android:textSize="14sp" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center"
+                android:text="Profi braucht ein Handy mit ca. 8 GB Arbeitsspeicher. Umschalten geht später jederzeit über 🧠."
+                android:textColor="@color/nx_mute"
+                android:textSize="12sp" />
 
             <ProgressBar
                 android:id="@+id/progress"

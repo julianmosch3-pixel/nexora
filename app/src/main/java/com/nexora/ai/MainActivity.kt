@@ -34,19 +34,13 @@ import android.widget.TextView
 import android.widget.Toast
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession
+import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
 
     companion object {
-        // Offenes KI-Modell (Qwen 2.5, Apache-2.0-Lizenz), läuft komplett auf dem Handy.
-        private const val MODEL_URL =
-            "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/" +
-                "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.task?download=true"
-        private const val MODEL_FILE = "nexora-brain.task"
-        private const val MIN_MODEL_BYTES = 1_000_000_000L
-        private const val NEEDED_SPACE = 2_200_000_000L
         private const val MAX_HISTORY_CHARS = 5000
 
         private const val SYSTEM_PROMPT =
@@ -127,10 +121,10 @@ class MainActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val prefs by lazy { getSharedPreferences("nexora", Context.MODE_PRIVATE) }
-    private val modelFile by lazy { File(getExternalFilesDir(null) ?: filesDir, MODEL_FILE) }
     private val dp by lazy { resources.displayMetrics.density }
 
-    private var llm: LlmInference? = null
+    private var brain: Brain? = null
+    private var activeBrain: BrainInfo? = null
     private var busy = false
     private var polling = false
     private var mode = Mode.CHAT
@@ -149,6 +143,7 @@ class MainActivity : Activity() {
     private lateinit var download: Button
     private lateinit var progress: ProgressBar
     private lateinit var status: TextView
+    private lateinit var brainBar: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -165,8 +160,11 @@ class MainActivity : Activity() {
         download = findViewById(R.id.download)
         progress = findViewById(R.id.progress)
         status = findViewById(R.id.status)
+        brainBar = findViewById(R.id.brainBar)
 
-        download.setOnClickListener { startDownload() }
+        download.setOnClickListener { startDownload(Brains.STANDARD) }
+        findViewById<View>(R.id.downloadPro).setOnClickListener { startDownload(Brains.PROFI) }
+        findViewById<View>(R.id.brainBtn).setOnClickListener { showBrains() }
         send.setOnClickListener { sendMessage() }
         newChat.setOnClickListener { resetChat() }
         findViewById<View>(R.id.myGames).setOnClickListener { showMyGames() }
@@ -179,8 +177,8 @@ class MainActivity : Activity() {
         ui.removeCallbacksAndMessages(null)
         polling = false
         worker.execute {
-            try { llm?.close() } catch (_: Throwable) {}
-            llm = null
+            try { brain?.close() } catch (_: Throwable) {}
+            brain = null
         }
         worker.shutdown()
         super.onDestroy()
@@ -250,44 +248,69 @@ class MainActivity : Activity() {
 
     // ---------- KI-Gehirn laden ----------
 
+    private fun chosen(): BrainInfo = Brains.byId(prefs.getString("brain", "standard"))
+
+    private fun installed(b: BrainInfo): Boolean {
+        val f = Brains.file(this, b)
+        val flag = prefs.getBoolean("ready_" + b.id, false) ||
+            (b.id == "standard" && prefs.getBoolean("model_ready", false))
+        return flag && f.exists() && f.length() > b.minBytes
+    }
+
+    private fun downloading(b: BrainInfo) = prefs.getLong("dl_" + b.id, -1L) != -1L
+
     private fun checkModel() {
-        val done = prefs.getBoolean("model_ready", false)
-        if (done && modelFile.exists() && modelFile.length() > MIN_MODEL_BYTES) {
-            loadModel()
-            return
+        // Download-Schlüssel aus alten Versionen übernehmen
+        val legacy = prefs.getLong("download_id", -1L)
+        if (legacy != -1L) prefs.edit().putLong("dl_standard", legacy).remove("download_id").apply()
+
+        val c = chosen()
+        val use = if (installed(c)) c else Brains.ALL.firstOrNull { installed(it) }
+        if (use != null) {
+            prefs.edit().putString("brain", use.id).apply()
+            loadModel(use)
         }
-        if (prefs.getLong("download_id", -1L) != -1L) {
-            download.isEnabled = false
-            progress.visibility = View.VISIBLE
+        if (Brains.ALL.any { downloading(it) }) {
+            if (use == null) {
+                download.isEnabled = false
+                progress.visibility = View.VISIBLE
+            }
             pollDownload()
         }
     }
 
-    private fun startDownload() {
-        val dir = modelFile.parentFile ?: filesDir
+    private fun startDownload(b: BrainInfo) {
+        if (downloading(b)) return
+        val f = Brains.file(this, b)
+        val dir = f.parentFile ?: filesDir
         val free = try { StatFs(dir.path).availableBytes } catch (_: Throwable) { Long.MAX_VALUE }
-        if (free < NEEDED_SPACE) {
-            status.text = "Zu wenig Speicher frei. NEXORA braucht ca. 2 GB freien Platz."
+        if (free < b.needSpace) {
+            val msg = "Zu wenig Speicher frei. Das ${b.name} braucht ca. ${b.needSpace / 1_000_000_000} GB freien Platz."
+            if (setup.visibility == View.VISIBLE) status.text = msg else Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
             return
         }
-        if (modelFile.exists()) modelFile.delete()
+        if (f.exists()) f.delete()
 
-        val request = DownloadManager.Request(Uri.parse(MODEL_URL))
-            .setTitle("NEXORA KI-Gehirn")
-            .setDescription("Wird einmalig heruntergeladen (ca. 1,6 GB)")
+        val request = DownloadManager.Request(Uri.parse(b.url))
+            .setTitle("NEXORA " + b.name)
+            .setDescription("Wird einmalig heruntergeladen (ca. ${b.sizeText})")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setDestinationInExternalFilesDir(this, null, MODEL_FILE)
+            .setDestinationInExternalFilesDir(this, null, b.file)
             .setAllowedOverMetered(true)
             .setAllowedOverRoaming(false)
-
         val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
         val id = dm.enqueue(request)
-        prefs.edit().putLong("download_id", id).putBoolean("model_ready", false).apply()
+        prefs.edit().putLong("dl_" + b.id, id).putBoolean("ready_" + b.id, false).apply()
 
-        download.isEnabled = false
-        progress.visibility = View.VISIBLE
-        progress.progress = 0
-        status.text = "Download startet …"
+        if (setup.visibility == View.VISIBLE && brain == null) {
+            download.isEnabled = false
+            progress.visibility = View.VISIBLE
+            progress.isIndeterminate = false
+            progress.progress = 0
+            status.text = b.name + ": Download startet …"
+        } else {
+            Toast.makeText(this, b.name + " wird geladen. Du kannst NEXORA so lange weiter benutzen.", Toast.LENGTH_LONG).show()
+        }
         pollDownload()
     }
 
@@ -297,86 +320,175 @@ class MainActivity : Activity() {
         ui.post(object : Runnable {
             override fun run() {
                 if (!polling) return
-                val id = prefs.getLong("download_id", -1L)
                 val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-                val cursor = dm.query(DownloadManager.Query().setFilterById(id))
-                if (cursor == null || !cursor.moveToFirst()) {
-                    cursor?.close()
-                    polling = false
-                    downloadFailed("Download wurde abgebrochen.")
-                    return
-                }
-                val st = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-                val got = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
-                val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
-                val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
-                cursor.close()
-
-                when (st) {
-                    DownloadManager.STATUS_SUCCESSFUL -> {
-                        polling = false
-                        prefs.edit().putBoolean("model_ready", true).remove("download_id").apply()
-                        progress.progress = 1000
-                        loadModel()
-                        return
+                val lines = ArrayList<String>()
+                for (b in Brains.ALL) {
+                    val id = prefs.getLong("dl_" + b.id, -1L)
+                    if (id == -1L) continue
+                    val cursor = dm.query(DownloadManager.Query().setFilterById(id))
+                    if (cursor == null || !cursor.moveToFirst()) {
+                        cursor?.close()
+                        downloadFailed(b, "Download wurde abgebrochen.")
+                        continue
                     }
-                    DownloadManager.STATUS_FAILED -> {
-                        polling = false
-                        downloadFailed("Download fehlgeschlagen (Code $reason). Prüfe Internet und Speicher.")
-                        return
-                    }
-                    DownloadManager.STATUS_PAUSED -> status.text = "Pausiert, wartet auf Internet/WLAN …"
-                    else -> {
-                        val mbGot = got / 1_000_000
-                        if (total > 0) {
-                            progress.progress = ((got * 1000) / total).toInt()
-                            status.text = "Lade KI-Gehirn: $mbGot von ${total / 1_000_000} MB"
-                        } else {
-                            status.text = "Lade KI-Gehirn: $mbGot MB"
+                    val st = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                    val got = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                    val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                    val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                    cursor.close()
+                    when (st) {
+                        DownloadManager.STATUS_SUCCESSFUL -> {
+                            prefs.edit().putBoolean("ready_" + b.id, true).remove("dl_" + b.id).apply()
+                            if (b.id == "standard") prefs.edit().putBoolean("model_ready", true).apply()
+                            prefs.edit().putString("brain", b.id).apply()
+                            Toast.makeText(this@MainActivity, b.name + " ist fertig!", Toast.LENGTH_LONG).show()
+                            loadModel(b)
+                        }
+                        DownloadManager.STATUS_FAILED ->
+                            downloadFailed(b, "Download fehlgeschlagen (Code $reason). Prüfe Internet und Speicher.")
+                        DownloadManager.STATUS_PAUSED -> lines.add(b.name + ": pausiert, wartet auf Internet/WLAN …")
+                        else -> {
+                            val mbGot = got / 1_000_000
+                            val line = if (total > 0) "${b.name}: $mbGot von ${total / 1_000_000} MB" else "${b.name}: $mbGot MB"
+                            lines.add(line)
+                            if (brain == null && setup.visibility == View.VISIBLE && total > 0) {
+                                progress.isIndeterminate = false
+                                progress.progress = ((got * 1000) / total).toInt()
+                            }
                         }
                     }
                 }
+                if (lines.isEmpty()) {
+                    brainBar.visibility = View.GONE
+                    polling = false
+                    return
+                }
+                val txt = "Lade " + lines.joinToString("  ·  ")
+                if (brain == null && setup.visibility == View.VISIBLE) status.text = txt
+                brainBar.text = txt
+                brainBar.visibility = if (brain != null) View.VISIBLE else View.GONE
                 ui.postDelayed(this, 1000)
             }
         })
     }
 
-    private fun downloadFailed(msg: String) {
-        prefs.edit().remove("download_id").putBoolean("model_ready", false).apply()
-        if (modelFile.exists()) modelFile.delete()
-        progress.visibility = View.GONE
-        download.isEnabled = true
-        download.text = "Erneut versuchen"
-        status.text = msg
+    private fun downloadFailed(b: BrainInfo, msg: String) {
+        prefs.edit().remove("dl_" + b.id).putBoolean("ready_" + b.id, false).apply()
+        val f = Brains.file(this, b)
+        if (f.exists()) f.delete()
+        if (brain == null) {
+            progress.visibility = View.GONE
+            download.isEnabled = true
+            download.text = "Erneut versuchen"
+            status.text = b.name + ": " + msg
+        } else {
+            Toast.makeText(this, b.name + ": " + msg, Toast.LENGTH_LONG).show()
+        }
     }
 
-    private fun loadModel() {
-        setup.visibility = View.VISIBLE
-        download.visibility = View.GONE
-        progress.visibility = View.VISIBLE
-        progress.isIndeterminate = true
-        status.text = "NEXORA wacht auf … (das dauert ein paar Sekunden)"
-
+    private fun loadModel(b: BrainInfo) {
+        val first = brain == null
+        if (first) {
+            setup.visibility = View.VISIBLE
+            download.visibility = View.GONE
+            findViewById<View>(R.id.downloadPro).visibility = View.GONE
+            progress.visibility = View.VISIBLE
+            progress.isIndeterminate = true
+            status.text = "NEXORA wacht auf … (" + b.name + ")"
+        } else {
+            Toast.makeText(this, "Wechsle zum " + b.name + " …", Toast.LENGTH_SHORT).show()
+        }
+        val path = Brains.file(this, b).absolutePath
         worker.execute {
             try {
-                val options = LlmInference.LlmInferenceOptions.builder()
-                    .setModelPath(modelFile.absolutePath)
-                    .setMaxTokens(4096)
-                    .build()
-                llm = LlmInference.createFromOptions(applicationContext, options)
-                ui.post { showChat() }
+                try { brain?.close() } catch (_: Throwable) {}
+                brain = null
+                val nb: Brain = if (b.file.endsWith(".litertlm")) LiteRtBrain(applicationContext, path)
+                else MediaPipeBrain(applicationContext, path)
+                brain = nb
+                ui.post {
+                    activeBrain = b
+                    showChat()
+                    if (!first) Toast.makeText(this, b.name + " ist aktiv", Toast.LENGTH_SHORT).show()
+                }
             } catch (t: Throwable) {
                 ui.post {
-                    progress.visibility = View.GONE
-                    download.visibility = View.VISIBLE
-                    download.isEnabled = true
-                    download.text = "KI-Gehirn neu herunterladen"
-                    status.text = "NEXORA konnte nicht starten: ${t.message ?: t.javaClass.simpleName}\n" +
-                        "Dein Handy braucht mindestens ca. 4 GB Arbeitsspeicher."
-                    prefs.edit().putBoolean("model_ready", false).apply()
+                    val fallback = Brains.ALL.firstOrNull { it.id != b.id && installed(it) }
+                    if (fallback != null) {
+                        Toast.makeText(this, b.name + " konnte nicht starten (zu wenig Arbeitsspeicher?). Nehme " + fallback.name + ".", Toast.LENGTH_LONG).show()
+                        prefs.edit().putString("brain", fallback.id).apply()
+                        loadModel(fallback)
+                    } else {
+                        progress.visibility = View.GONE
+                        download.visibility = View.VISIBLE
+                        download.isEnabled = true
+                        download.text = "KI-Gehirn neu herunterladen"
+                        findViewById<View>(R.id.downloadPro).visibility = View.VISIBLE
+                        status.text = "NEXORA konnte nicht starten: ${t.message ?: t.javaClass.simpleName}\n" +
+                            "Dein Handy hat vielleicht zu wenig Arbeitsspeicher."
+                        prefs.edit().putBoolean("ready_" + b.id, false).apply()
+                    }
                 }
             }
         }
+    }
+
+    private fun showBrains() {
+        val list = LinearLayout(this)
+        list.orientation = LinearLayout.VERTICAL
+        list.setPadding(px(18), px(6), px(18), px(12))
+        val scroll = ScrollView(this)
+        scroll.addView(list)
+        val dialog = dialogBuilder().setTitle("KI-Gehirn").setView(scroll).setNegativeButton("Schließen", null).create()
+        for (b in Brains.ALL) {
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.VERTICAL
+            row.background = box(PANEL, if (activeBrain?.id == b.id) INK else LINE, 16)
+            row.setPadding(px(14), px(12), px(14), px(12))
+            val t = TextView(this)
+            t.text = b.name + "  ·  " + b.sizeText
+            t.textSize = 16f
+            t.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            t.setTextColor(INK)
+            row.addView(t)
+            val d = TextView(this)
+            d.text = b.desc
+            d.textSize = 13f
+            d.setTextColor(MUTE)
+            row.addView(d, wrapLp(2))
+            val state = TextView(this)
+            state.textSize = 13f
+            state.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            state.setTextColor(INK)
+            state.text = when {
+                activeBrain?.id == b.id -> "✓ Aktiv"
+                downloading(b) -> "Wird geladen …"
+                installed(b) -> "Installiert"
+                else -> "Nicht geladen"
+            }
+            row.addView(state, wrapLp(6))
+            val buttons = ArrayList<View>()
+            if (installed(b) && activeBrain?.id != b.id) buttons.add(smallButton("Benutzen", true) {
+                dialog.dismiss(); prefs.edit().putString("brain", b.id).apply(); loadModel(b)
+            })
+            if (!installed(b) && !downloading(b)) buttons.add(smallButton("Herunterladen", true) {
+                dialog.dismiss(); startDownload(b)
+            })
+            if (installed(b) && activeBrain?.id != b.id) buttons.add(smallButton("Löschen", false) {
+                Brains.file(this, b).delete()
+                prefs.edit().putBoolean("ready_" + b.id, false).apply()
+                if (b.id == "standard") prefs.edit().putBoolean("model_ready", false).apply()
+                dialog.dismiss(); showBrains()
+            })
+            if (buttons.isNotEmpty()) row.addView(buttonRow(*buttons.toTypedArray()))
+            list.addView(row, fullLp(10, 0))
+        }
+        val note = TextView(this)
+        note.text = "Beide Gehirne laufen komplett offline auf deinem Handy. Das Profi-Gehirn antwortet etwas langsamer, ist aber viel klüger."
+        note.textSize = 12f
+        note.setTextColor(MUTE)
+        list.addView(note, fullLp(12, 0))
+        dialog.show()
     }
 
     private fun showChat() {
@@ -484,60 +596,62 @@ class MainActivity : Activity() {
             showGamePrompt(text)
             return
         }
+        if (usedMode == Mode.SPIEL) {
+            val engine = engineFor(text)
+            if (engine != null) {
+                runEngine(text, engine)
+                return
+            }
+        }
         runModel(usedMode.prefix + text, usedMode)
     }
 
-    private fun runModel(userContent: String, usedMode: Mode) {
-        val engine = llm ?: return
+    private fun runModel(
+        userContent: String,
+        usedMode: Mode,
+        liveText: String? = null,
+        temperature: Float = usedMode.temp,
+        onFinal: ((LinearLayout, String) -> Unit)? = null
+    ) {
+        val engine = brain
+        if (engine == null) {
+            Toast.makeText(this, "NEXORA lädt noch …", Toast.LENGTH_SHORT).show()
+            return
+        }
         busy = true
         send.isEnabled = false
         history.add("user" to userContent)
 
         val holder = addAiContainer()
-        val live = plainText("NEXORA denkt nach …")
+        val live = plainText(liveText ?: "NEXORA denkt nach …")
         live.setTextColor(MUTE)
         holder.addView(live)
         // Beim Bauen von Code den ganzen Platz für die Antwort nutzen.
-        val prompt = buildPrompt(onlyLast = usedMode.makesCode)
+        val turns = buildTurns(onlyLast = usedMode.makesCode || onFinal != null)
 
         worker.execute {
-            val sb = StringBuilder()
-            var session: LlmInferenceSession? = null
             try {
-                val sessionOptions = LlmInferenceSession.LlmInferenceSessionOptions.builder()
-                    .setTopK(40)
-                    .setTemperature(usedMode.temp)
-                    .build()
-                session = LlmInferenceSession.createFromOptions(engine, sessionOptions)
-                session.addQueryChunk(prompt)
-                var stopped = false
-                val s2: Any = session!!
-                val future = session.generateResponseAsync { partial, _ ->
-                    if (stopped) return@generateResponseAsync
-                    sb.append(partial)
-                    if (isLooping(sb)) {
-                        stopped = true
-                        // Schleife erkannt: Generierung abbrechen (falls die Bibliothek es kann).
-                        try { s2.javaClass.getMethod("cancelGenerateResponseAsync").invoke(s2) } catch (_: Throwable) {}
-                    }
-                    val now = clean(sb.toString())
-                    ui.post {
+                val raw = engine.generate(SYSTEM_PROMPT, turns, temperature) { now ->
+                    if (liveText == null) ui.post {
                         if (now.isNotEmpty()) {
                             live.setTextColor(INK)
                             live.text = now
                         }
                         scrollDown()
                     }
+                    !isLooping(now)
                 }
-                try { future.get() } catch (e: Throwable) { if (!stopped) throw e }
-                val final = clean(trimLoop(sb.toString()))
+                val final = trimLoop(raw).trim()
                 ui.post {
-                    if (final.isEmpty()) {
+                    if (onFinal != null) {
+                        while (holder.childCount > 1) holder.removeViewAt(1)
+                        onFinal(holder, final)
+                    } else if (final.isEmpty()) {
                         live.text = "(Keine Antwort, versuch es bitte anders formuliert.)"
                     } else {
                         renderAnswer(holder, final, usedMode)
                     }
-                    history.add("assistant" to final)
+                    history.add("assistant" to (if (onFinal != null) "(Spiel erstellt)" else final))
                     finishTurn()
                 }
             } catch (t: Throwable) {
@@ -548,8 +662,6 @@ class MainActivity : Activity() {
                         "Tipp: Tippe oben auf „Neu“ und versuch es nochmal."
                     finishTurn()
                 }
-            } finally {
-                try { session?.close() } catch (_: Throwable) {}
             }
         }
     }
@@ -560,7 +672,7 @@ class MainActivity : Activity() {
         scrollDown()
     }
 
-    private fun buildPrompt(onlyLast: Boolean): String {
+    private fun buildTurns(onlyLast: Boolean): List<Pair<String, String>> {
         val turns = ArrayList<Pair<String, String>>()
         if (onlyLast && history.isNotEmpty()) {
             turns.add(history.last())
@@ -573,21 +685,107 @@ class MainActivity : Activity() {
                 turns.add(0, t)
             }
         }
-        val sb = StringBuilder()
-        sb.append("<|im_start|>system\n").append(SYSTEM_PROMPT).append("<|im_end|>\n")
-        for ((role, text) in turns) {
-            val t = if (text.length > MAX_HISTORY_CHARS) text.takeLast(MAX_HISTORY_CHARS) else text
-            sb.append("<|im_start|>").append(role).append("\n").append(t).append("<|im_end|>\n")
-        }
-        sb.append("<|im_start|>assistant\n")
-        return sb.toString()
+        return turns.map { (r, t) -> r to (if (t.length > MAX_HISTORY_CHARS) t.takeLast(MAX_HISTORY_CHARS) else t) }
     }
 
-    private fun clean(s: String): String =
-        s.replace("<|im_end|>", "")
-            .replace("<|im_start|>", "")
-            .replace("<|endoftext|>", "")
-            .trim()
+    // ---------- Spiel-Baukasten ----------
+
+    private fun engineFor(idea: String): String? {
+        val g = PromptForge.detect(idea)
+        return when {
+            g.startsWith("Shooter") -> "shooter"
+            g.startsWith("Idle") -> "idle"
+            g.startsWith("Tycoon") || g.startsWith("Simulator") -> "tycoon"
+            g.startsWith("Jump") || g.startsWith("Rennspiel") -> "runner"
+            else -> null
+        }
+    }
+
+    private fun enginePrompt(engine: String, idea: String): String {
+        val schema = when (engine) {
+            "shooter" -> "{\"title\":\"Spielname\",\"hero\":\"🧟\",\"story\":\"1-2 spannende Sätze\",\"player\":\"🤠\"," +
+                "\"enemies\":[{\"name\":\"Gegner 1\",\"emoji\":\"🧟\",\"hp\":2,\"speed\":1.0},{\"name\":\"Gegner 2\",\"emoji\":\"🦇\",\"hp\":1,\"speed\":1.8}," +
+                "{\"name\":\"Gegner 3\",\"emoji\":\"🧌\",\"hp\":5,\"speed\":0.7},{\"name\":\"Gegner 4\",\"emoji\":\"👹\",\"hp\":3,\"speed\":0.9,\"shoots\":true}]," +
+                "\"boss\":{\"name\":\"Bossname\",\"emoji\":\"🐉\",\"hp\":90},\"pickup\":\"💎\"," +
+                "\"colors\":{\"bg\":\"#10221a\",\"bg2\":\"#2d5a3d\",\"accent\":\"#e63946\",\"accent2\":\"#f1c40f\"}}"
+            "idle" -> "{\"title\":\"Spielname\",\"hero\":\"🍕\",\"story\":\"1-2 Sätze\",\"currency\":{\"name\":\"Währung\",\"emoji\":\"🍕\"},\"clicker\":\"🍕\"," +
+                "\"generators\":[{\"name\":\"Stufe 1\",\"emoji\":\"👨‍🍳\"},{\"name\":\"Stufe 2\",\"emoji\":\"🔥\"},{\"name\":\"Stufe 3\",\"emoji\":\"🏪\"}," +
+                "{\"name\":\"Stufe 4\",\"emoji\":\"🏭\"},{\"name\":\"Stufe 5\",\"emoji\":\"🚚\"},{\"name\":\"Stufe 6\",\"emoji\":\"🏦\"}," +
+                "{\"name\":\"Stufe 7\",\"emoji\":\"🛰️\"},{\"name\":\"Stufe 8\",\"emoji\":\"🌍\"}],\"prestige\":{\"name\":\"Sterne\",\"emoji\":\"⭐\"}," +
+                "\"colors\":{\"bg\":\"#1a1030\",\"bg2\":\"#3a2160\",\"accent\":\"#ff8a5b\",\"accent2\":\"#ffd166\"}}"
+            "tycoon" -> "{\"title\":\"Spielname\",\"hero\":\"🍔\",\"story\":\"1-2 Sätze\",\"rival\":{\"name\":\"Name der Konkurrenz\",\"emoji\":\"🏢\"}," +
+                "\"products\":[{\"name\":\"Produkt 1\",\"emoji\":\"🍟\",\"price\":3},{\"name\":\"Produkt 2\",\"emoji\":\"🍔\",\"price\":6}," +
+                "{\"name\":\"Produkt 3\",\"emoji\":\"🍕\",\"price\":9},{\"name\":\"Produkt 4\",\"emoji\":\"🍣\",\"price\":14},{\"name\":\"Produkt 5\",\"emoji\":\"🥩\",\"price\":22}]," +
+                "\"customers\":[\"🧑\",\"👩\",\"👨\",\"🧓\"],\"currency\":\"€\",\"goal\":100000," +
+                "\"colors\":{\"bg\":\"#14213d\",\"bg2\":\"#23395b\",\"accent\":\"#fca311\",\"accent2\":\"#ffd166\"}}"
+            else -> "{\"title\":\"Spielname\",\"hero\":\"🦖\",\"story\":\"1-2 Sätze\",\"player\":\"🦖\",\"chaser\":\"🌋\"," +
+                "\"obstacles\":[\"🌵\",\"🪨\",\"🔥\"],\"flyers\":[\"🦅\",\"☄️\"],\"collectible\":\"💎\",\"ground\":\"#5c3d2e\",\"hills\":\"#c0563f\"," +
+                "\"colors\":{\"bg\":\"#ffb86b\",\"bg2\":\"#ff6b6b\",\"accent\":\"#2d6a4f\",\"accent2\":\"#ffd166\"}}"
+        }
+        return "Erfinde ein cooles, eigenes Spiel zu dieser Idee: " + idea + "\n" +
+            "Antworte NUR mit gültigem JSON (keine Erklärung, kein Codeblock) in genau diesem Format. " +
+            "Ersetze alle Werte passend zur Idee: deutscher Spielname, kurze Geschichte, passende Emojis und dazu passende Farben (Hex):\n" +
+            schema
+    }
+
+    private fun extractJson(text: String): String {
+        val a = text.indexOf('{')
+        val b = text.lastIndexOf('}')
+        if (a < 0 || b <= a) return "{}"
+        var j = text.substring(a, b + 1)
+        j = j.replace(Regex(",\\s*([}\\]])"), "$1")
+        return try { JSONObject(j).toString() } catch (_: Throwable) { "{}" }
+    }
+
+    private fun runEngine(idea: String, engine: String) {
+        runModel(
+            enginePrompt(engine, idea), Mode.SPIEL,
+            liveText = "NEXORA erfindet dein Spiel …",
+            temperature = 0.8f
+        ) { holder, text -> showEngineGame(holder, engine, idea, text) }
+    }
+
+    private fun showEngineGame(holder: LinearLayout, engine: String, idea: String, text: String) {
+        val obj = try { JSONObject(extractJson(text)) } catch (_: Throwable) { JSONObject() }
+        if (obj.optString("title").isBlank()) obj.put("title", idea.trim().replaceFirstChar { it.uppercase() }.take(28))
+        val title = obj.optString("title")
+        val html = GameStore.engineHtml(this, engine, obj.toString())
+        val genre = when (engine) { "shooter" -> "Shooter"; "idle" -> "Idle-Game"; "tycoon" -> "Tycoon"; else -> "Jump 'n' Run" }
+
+        val card = LinearLayout(this)
+        card.orientation = LinearLayout.VERTICAL
+        card.background = box(PANEL, LINE, 20)
+        card.setPadding(px(18), px(16), px(18), px(16))
+        val hero = TextView(this)
+        hero.text = obj.optString("hero", "🎮").ifBlank { "🎮" }
+        hero.textSize = 44f
+        card.addView(hero)
+        val t1 = TextView(this)
+        t1.text = title
+        t1.textSize = 22f
+        t1.typeface = Typeface.SERIF
+        t1.setTextColor(INK)
+        card.addView(t1, wrapLp(6))
+        val t2 = TextView(this)
+        t2.text = genre + "  ·  mit Bot-Schwierigkeit Leicht bis Extrem"
+        t2.textSize = 12.5f
+        t2.setTextColor(MUTE)
+        card.addView(t2, wrapLp(2))
+        val story = obj.optString("story")
+        if (story.isNotBlank()) {
+            val t3 = TextView(this)
+            t3.text = story
+            t3.textSize = 15f
+            t3.setTextColor(INK)
+            t3.setLineSpacing(2 * dp, 1f)
+            card.addView(t3, wrapLp(10))
+        }
+        holder.addView(card, fullLp(4, 0))
+        lastUserText = title
+        holder.addView(buttonRow(smallButton("▶ Spielen", true) { openViewer(html, title) }, saveButton(html, "Spiel")))
+        holder.addView(buttonRow(smallButton("Neu erfinden", false) { if (!busy) runEngine(idea, engine) }))
+        scrollDown()
+    }
 
     private fun resetChat() {
         if (busy) return
@@ -662,10 +860,15 @@ class MainActivity : Activity() {
     }
 
     private fun buildFromPrompt(idea: String) {
-        if (busy || llm == null) return
+        if (busy || brain == null) return
         selectMode(Mode.SPIEL)
         addUserBubble("Spiel: " + idea)
         lastUserText = idea
+        val engine = engineFor(idea)
+        if (engine != null) {
+            runEngine(idea, engine)
+            return
+        }
         // Kompakte Fassung, damit die kleine Handy-KI genug Platz für den Code hat.
         val genre = PromptForge.detect(idea)
         runModel(
@@ -744,7 +947,7 @@ class MainActivity : Activity() {
     }
 
     /** Erkennt, ob die KI sich in einer Schleife wiederholt. */
-    private fun isLooping(sb: StringBuilder): Boolean {
+    private fun isLooping(sb: String): Boolean {
         if (sb.length < 400) return false
         val tail = sb.substring(sb.length - 280)
         if (tail.toSet().size <= 5) return true

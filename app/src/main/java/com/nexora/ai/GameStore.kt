@@ -101,6 +101,12 @@ object GameStore {
             c.contains("<div") || c.contains("<svg") || c.contains("<html"))
     }
 
+    /** Baut ein Spiel aus einem fertigen Spiel-Motor und der Konfiguration der KI. */
+    fun engineHtml(ctx: Context, engine: String, json: String): String {
+        val tpl = ctx.assets.open("engines/$engine.html").bufferedReader().use { it.readText() }
+        return tpl.replace("/*CFG*/null", JSONObject.quote(json).replace("</", "<\\/"))
+    }
+
     /** Liefert Name und HTML zu einer ID (eingebaut oder gespeichert). */
     fun load(ctx: Context, id: String): Pair<String, String>? {
         BUILT_INS.firstOrNull { it.id == id }?.let { b ->
